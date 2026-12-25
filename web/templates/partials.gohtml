@@ -149,7 +149,7 @@
 
   <label class="consent">
     <input type="checkbox" name="consent" required>
-    <span>Согласен(на) на <a href="/privacy" target="_blank" style="color:var(--accent)">обработку персональных данных</a></span>
+    <span>Даю <a href="/consent" target="_blank" style="color:var(--accent)">согласие на обработку персональных данных</a></span>
   </label>
   {{- with index .Errors "consent" }}
   <span class="field__error">{{ . }}</span>
@@ -164,7 +164,7 @@
     <button class="btn btn--solid" type="submit" data-submit-btn data-idle-text="Отправить заявку" data-busy-text="Отправляем…">Отправить заявку</button>
     <a class="btn btn--ghost" href="{{ .Site.Telegram }}" target="_blank" rel="noopener noreferrer">Написать в Telegram ↗</a>
   </div>
-  <p class="form__hint">Отправляя форму, вы соглашаетесь на обработку указанных контактных данных для ответа на заявку.</p>
+  <p class="form__hint">Как мы храним и удаляем данные — в <a href="/privacy" target="_blank" style="color:var(--accent)">политике</a>. Оплата, доставка и возврат — в <a href="/terms" target="_blank" style="color:var(--accent)">условиях продажи</a>.</p>
 </form>
 {{- end -}}
 {{- end -}}
@@ -192,6 +192,7 @@
     <a class="logo logo--footer" href="/">Кино<b>периферия</b></a>
     <nav class="site-footer__nav" aria-label="Меню в подвале">
       <a href="/#delivery">Доставка</a>
+      <a href="/terms">Условия продажи и возврата</a>
       <a href="/privacy">Конфиденциальность</a>
     </nav>
   </div>
@@ -201,7 +202,7 @@
       <a href="{{ .Site.PhoneHref }}">{{ .Site.Phone }}</a>
       <a href="{{ .Site.EmailHref }}">{{ .Site.Email }}</a>
     </div>
-    <span class="site-footer__legal">{{ .Site.Brand }} © {{ .Year }} · {{ .Site.Requisites }}</span>
+    <span class="site-footer__legal">{{ .Site.Brand }} © {{ .Year }} · {{ .Site.Owner.Line }}</span>
   </div>
 </footer>
 {{- end -}}
@@ -227,4 +228,13 @@
 {{- else if $photos -}}
 <img class="product__img" src="{{ index $photos 0 }}" alt="{{ $alt }}" width="1000" height="1250" fetchpriority="high" decoding="async">
 {{- end -}}
+{{- end -}}
+
+{{- define "owner" -}}
+{{- if .Site.Owner.Complete -}}
+<p>{{ .Site.Owner.Name }}, {{ .Site.Owner.RegNumber }}.<br>Адрес: {{ .Site.Owner.Address }}.<br>
+{{- else -}}
+<p>{{ .Site.Brand }}. Наименование, регистрационный номер и адрес уточняются.<br>
+{{- end -}}
+Почта: <a href="{{ .Site.EmailHref }}" style="color:var(--accent)">{{ .Site.Email }}</a>, телефон: <a href="{{ .Site.PhoneHref }}" style="color:var(--accent)">{{ .Site.Phone }}</a>.</p>
 {{- end -}}

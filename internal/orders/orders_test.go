@@ -99,7 +99,7 @@ func TestSubmitRejectsInvalidWithoutWriting(t *testing.T) {
 
 type failingNotifier struct{ calls int }
 
-func (f *failingNotifier) Notify(Order, []UploadedFile) error {
+func (f *failingNotifier) Notify(Order) error {
 	f.calls++
 	return errors.New("канал недоступен")
 }
@@ -145,8 +145,10 @@ func TestNewTelegramNotifierNeedsBothSettings(t *testing.T) {
 
 func TestTelegramNotifierSendsMessage(t *testing.T) {
 	var gotPath, gotText, gotChat string
+	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		calls++
 		gotPath = r.URL.Path
 		gotText = r.PostFormValue("text")
 		gotChat = r.PostFormValue("chat_id")
@@ -157,7 +159,7 @@ func TestTelegramNotifierSendsMessage(t *testing.T) {
 	n := NewTelegramNotifier("secret-token", "42")
 	n.APIBase = srv.URL
 
-	err := n.Notify(Order{ID: "KP-1", Name: "Дмитрий", Contact: "@d", Product: "sunhood", Message: "нужен козырёк"}, nil)
+	err := n.Notify(Order{ID: "KP-1", Name: "Дмитрий", Contact: "@d", Product: "sunhood", Message: "нужен козырёк", Files: []string{"uploads/KP-1/01_паспорт.pdf"}})
 	if err != nil {
 		t.Fatalf("отправка не удалась: %v", err)
 	}
@@ -167,10 +169,19 @@ func TestTelegramNotifierSendsMessage(t *testing.T) {
 	if gotChat != "42" {
 		t.Errorf("chat_id = %q", gotChat)
 	}
-	for _, want := range []string{"KP-1", "Дмитрий", "@d", "sunhood", "нужен козырёк"} {
+	for _, want := range []string{"KP-1", "sunhood", "Вложений: 1"} {
 		if !strings.Contains(gotText, want) {
 			t.Errorf("в сообщении нет %q: %q", want, gotText)
 		}
+	}
+	// Персональные данные за рубеж не уходят: политика обещает это клиентам.
+	for _, secret := range []string{"Дмитрий", "@d", "нужен козырёк", "паспорт"} {
+		if strings.Contains(gotText, secret) {
+			t.Errorf("в Telegram ушли персональные данные %q: %q", secret, gotText)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("запросов к Bot API %d, ожидался 1: файлы отправляться не должны", calls)
 	}
 }
 
@@ -183,7 +194,7 @@ func TestTelegramNotifierReportsAPIError(t *testing.T) {
 	n := NewTelegramNotifier("t", "1")
 	n.APIBase = srv.URL
 
-	err := n.Notify(Order{ID: "KP-1", Name: "А", Contact: "@a"}, nil)
+	err := n.Notify(Order{ID: "KP-1", Name: "А", Contact: "@a"})
 	if err == nil {
 		t.Fatal("ошибка Bot API проигнорирована")
 	}
@@ -203,15 +214,12 @@ func TestTelegramNotifierHidesTokenInErrors(t *testing.T) {
 
 	n := NewTelegramNotifier("123456:SECRET", "1")
 	n.APIBase = srv.URL
-	err := n.Notify(Order{ID: "KP-1", Name: "А", Contact: "@a"}, nil)
+	err := n.Notify(Order{ID: "KP-1", Name: "А", Contact: "@a"})
 	if err == nil {
 		t.Fatal("ожидалась сетевая ошибка")
 	}
 	if strings.Contains(err.Error(), "SECRET") {
 		t.Errorf("токен бота попал в текст ошибки: %v", err)
-	}
-	if err := n.sendDocument(n.client(), n.apiBase(), UploadedFile{Name: "a.pdf"}); err == nil || strings.Contains(err.Error(), "SECRET") {
-		t.Errorf("sendDocument: %v", err)
 	}
 }
 

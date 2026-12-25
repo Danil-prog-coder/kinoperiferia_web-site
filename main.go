@@ -22,6 +22,7 @@ import (
 	"github.com/danil-prog-coder/kinoperiferia_web-site/internal/backup"
 	"github.com/danil-prog-coder/kinoperiferia_web-site/internal/orders"
 	"github.com/danil-prog-coder/kinoperiferia_web-site/internal/server"
+	"github.com/danil-prog-coder/kinoperiferia_web-site/internal/site"
 )
 
 //go:embed web/templates/*.gohtml
@@ -70,10 +71,17 @@ func run(log *slog.Logger) error {
 
 	// Бэкап данных в S3: восстановление — до того, как сайт начнёт принимать
 	// заявки, иначе он работал бы со старыми данными.
-	// Явно пустое значение отключает запись на диск, поэтому не env().
 	ordersPath, ok := os.LookupEnv("ORDERS_FILE")
 	if !ok {
 		ordersPath = "data/orders.jsonl"
+	}
+	// Контакт клиента есть только в файле заявок — в Telegram он не уходит,
+	// поэтому без файла заявки терялись бы.
+	if ordersPath == "" {
+		return errors.New("ORDERS_FILE: пустое значение — заявки негде хранить")
+	}
+	if !site.Owner.Complete() {
+		log.Warn("реквизиты владельца не заполнены (internal/site/site.go, Owner): их требуют 149-ФЗ, 152-ФЗ и правила продажи")
 	}
 	bk := backup.New(backup.ConfigFromEnv(os.Getenv), ordersPath, log)
 	if err := bk.Start(ctx); err != nil {
@@ -113,7 +121,7 @@ func run(log *slog.Logger) error {
 		Handler:           logRequests(log, gzipMiddleware(log, app)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		// Приём вложений (до 30 с) плюс отправка в Telegram (до 60 с).
+		// Приём вложений (до 30 с) плюс отправка в Telegram (до 10 с).
 		WriteTimeout: 90 * time.Second,
 		IdleTimeout:  90 * time.Second,
 	}

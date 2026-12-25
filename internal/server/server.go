@@ -98,7 +98,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // pages перечисляет шаблоны страниц; каждый объявляет блок "content".
-var pages = []string{"index", "product", "order", "error", "privacy"}
+var pages = []string{"index", "product", "order", "error", "privacy", "consent", "terms"}
 
 func parseTemplates(fsys fs.FS, assets assetVersions) (map[string]*template.Template, error) {
 	funcs := template.FuncMap{
@@ -126,6 +126,8 @@ func (s *Server) routes(staticFS fs.FS) {
 	s.mux.HandleFunc("GET /order", s.handleOrderForm)
 	s.mux.HandleFunc("POST /order", s.handleOrderSubmit)
 	s.mux.HandleFunc("GET /privacy", s.handlePrivacy)
+	s.mux.HandleFunc("GET /consent", s.handleConsent)
+	s.mux.HandleFunc("GET /terms", s.handleTerms)
 
 	s.mux.HandleFunc("GET /api/products", s.handleAPIProducts)
 	s.mux.HandleFunc("GET /api/products/{slug}", s.handleAPIProduct)
@@ -344,6 +346,22 @@ func (s *Server) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "privacy", http.StatusOK, page)
 }
 
+func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
+	page := staticPage{
+		pageBase: s.base(r, "", "Согласие на обработку персональных данных — "+site.Brand,
+			"Текст согласия, которое вы даёте, отправляя заявку «Кинопериферии»."),
+	}
+	s.render(w, r, "consent", http.StatusOK, page)
+}
+
+func (s *Server) handleTerms(w http.ResponseWriter, r *http.Request) {
+	page := staticPage{
+		pageBase: s.base(r, "", "Условия продажи и возврата — "+site.Brand,
+			"Как заказать изделие «Кинопериферии», оплатить, получить, вернуть и предъявить претензию."),
+	}
+	s.render(w, r, "terms", http.StatusOK, page)
+}
+
 func (s *Server) handleOrderSubmit(w http.ResponseWriter, r *http.Request) {
 	page := s.orderPageBase(r)
 
@@ -463,6 +481,8 @@ func (s *Server) handleOrderSubmit(w http.ResponseWriter, r *http.Request) {
 		Product: page.Contact.Form.Product,
 		Message: page.Contact.Form.Message,
 		Items:   items,
+
+		ConsentVersion: site.ConsentVersion,
 	}, files)
 	if err != nil {
 		var verr *orders.ValidationError
@@ -581,7 +601,7 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 	// Отфильтрованные /?cat=… не входят: их canonical всегда указывает
 	// на голую главную (раздел 8 ТЗ), отдельная индексация им не нужна.
-	paths := []string{"/", "/order", "/privacy"}
+	paths := []string{"/", "/order", "/privacy", "/consent", "/terms"}
 	for _, p := range catalog.All() {
 		paths = append(paths, "/product/"+p.Slug)
 	}

@@ -1,5 +1,5 @@
 // Package orders принимает заявки с сайта: проверяет поля, пишет их в
-// JSONL-файл и, если настроен бот, отправляет уведомление в Telegram.
+// JSONL-файл и, если настроен бот, сообщает о них в Telegram.
 package orders
 
 import (
@@ -38,6 +38,9 @@ type Order struct {
 	// Files — пути приложенных файлов относительно каталога хранилища
 	// (data/uploads/<ID>/<имя>), пусто, если ничего не приложено.
 	Files []string `json:"files,omitempty"`
+	// ConsentVersion — редакция согласия на обработку персональных данных,
+	// с которой согласился отправитель; момент согласия — CreatedAt.
+	ConsentVersion string `json:"consentVersion,omitempty"`
 }
 
 // OrderItem — одна позиция корзины: изделие, выбранное исполнение (если
@@ -190,10 +193,9 @@ func (o *Order) Validate() error {
 	return nil
 }
 
-// Notifier отправляет уведомление о заявке во внешний канал вместе с
-// приложенными файлами (nil или пустой список — заявка без вложений).
+// Notifier отправляет уведомление о заявке во внешний канал.
 type Notifier interface {
-	Notify(o Order, files []UploadedFile) error
+	Notify(o Order) error
 }
 
 // ValidateFiles проверяет вложения формы: не больше MaxFiles штук и не
@@ -300,7 +302,7 @@ func (s *Store) Submit(o Order, files []UploadedFile) (Order, error) {
 		}
 	}
 	if s.notifier != nil {
-		if err := s.notifier.Notify(o, files); err != nil {
+		if err := s.notifier.Notify(o); err != nil {
 			s.log.Error("заявка принята, но уведомление не доставлено", "id", o.ID, "err", err)
 		}
 	}
@@ -392,14 +394,13 @@ func NewTelegramNotifier(token, chatID string) *TelegramNotifier {
 	}
 }
 
-// Notify отправляет сообщение о заявке в Telegram, а затем — каждое
-// вложение отдельным документом. Ошибка при отправке одного файла не
-// прерывает остальные: до получателя должно дойти как можно больше.
-func (t *TelegramNotifier) Notify(o Order, files []UploadedFile) error {
+// Notify сообщает в Telegram номер и состав заявки. Имя, контакт, текст
+// обращения и вложения туда не уходят намеренно: серверы Telegram за рубежом,
+// и отправка персональных данных была бы трансграничной передачей (152-ФЗ,
+// ст. 12). Полная заявка лежит в файле заявок.
+func (t *TelegramNotifier) Notify(o Order) error {
 	var b strings.Builder
 	b.WriteString("Заявка с сайта " + o.ID + "\n")
-	b.WriteString("Имя: " + o.Name + "\n")
-	b.WriteString("Контакт: " + o.Contact + "\n")
 	if o.Product != "" {
 		b.WriteString("Изделие: " + o.Product + "\n")
 	}
@@ -414,12 +415,10 @@ func (t *TelegramNotifier) Notify(o Order, files []UploadedFile) error {
 			b.WriteString(line + "\n")
 		}
 	}
-	if o.Message != "" {
-		b.WriteString("Сообщение: " + o.Message)
+	if len(o.Files) > 0 {
+		b.WriteString(fmt.Sprintf("Вложений: %d\n", len(o.Files)))
 	}
-	if len(files) > 0 {
-		b.WriteString(fmt.Sprintf("\nВложений: %d", len(files)))
-	}
+	b.WriteString("Контакт и текст — в файле заявок на сервере.")
 
 	form := url.Values{}
 	form.Set("chat_id", t.ChatID)
@@ -440,13 +439,7 @@ func (t *TelegramNotifier) Notify(o Order, files []UploadedFile) error {
 		return fmt.Errorf("telegram api: %s: %s", resp.Status, strings.TrimSpace(body.String()))
 	}
 
-	var sendErr error
-	for _, f := range files {
-		if err := t.sendDocument(client, base, f); err != nil {
-			sendErr = err
-		}
-	}
-	return sendErr
+	return nil
 }
 
 // maxTelegramText — запас до предела Bot API в 4096 единиц UTF-16: более
@@ -485,36 +478,4 @@ func (t *TelegramNotifier) apiBase() string {
 		return strings.TrimRight(t.APIBase, "/")
 	}
 	return "https://api.telegram.org"
-}
-
-// sendDocument отправляет одно вложение через sendDocument Bot API.
-func (t *TelegramNotifier) sendDocument(client *http.Client, base string, f UploadedFile) error {
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	if err := w.WriteField("chat_id", t.ChatID); err != nil {
-		return err
-	}
-	part, err := w.CreateFormFile("document", sanitizeFileName(f.Name))
-	if err != nil {
-		return err
-	}
-	if _, err := part.Write(f.Data); err != nil {
-		return err
-	}
-	if err := w.Close(); err != nil {
-		return err
-	}
-
-	endpoint := fmt.Sprintf("%s/bot%s/sendDocument", base, t.Token)
-	resp, err := client.Post(endpoint, w.FormDataContentType(), &body)
-	if err != nil {
-		return hideURL(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		var respBody bytes.Buffer
-		_, _ = respBody.ReadFrom(resp.Body)
-		return fmt.Errorf("telegram api sendDocument: %s: %s", resp.Status, strings.TrimSpace(respBody.String()))
-	}
-	return nil
 }

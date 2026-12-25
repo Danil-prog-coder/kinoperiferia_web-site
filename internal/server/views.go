@@ -24,7 +24,8 @@ type siteData struct {
 	EmailHref     template.URL
 	PickupAddress string
 	Hours         string
-	Requisites    string
+	Owner         site.OwnerInfo
+	LegalDate     string
 	Delivery      []site.DeliveryOption
 }
 
@@ -41,7 +42,8 @@ var siteView = siteData{
 	EmailHref:     template.URL(site.EmailHref),
 	PickupAddress: site.PickupAddress,
 	Hours:         site.Hours,
-	Requisites:    site.Requisites,
+	Owner:         site.Owner,
+	LegalDate:     site.LegalDate,
 	Delivery:      site.Delivery,
 }
 
@@ -160,7 +162,7 @@ type errorPage struct {
 	Message string
 }
 
-// staticPage — страница со статичным текстом (политика конфиденциальности).
+// staticPage — страница со статичным текстом (политика, согласие, условия продажи).
 type staticPage struct {
 	pageBase
 }

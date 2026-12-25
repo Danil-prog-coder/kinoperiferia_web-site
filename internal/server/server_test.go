@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/danil-prog-coder/kinoperiferia_web-site/internal/catalog"
 	"github.com/danil-prog-coder/kinoperiferia_web-site/internal/orders"
+	"github.com/danil-prog-coder/kinoperiferia_web-site/internal/site"
 )
 
 func newTestServer(t *testing.T, store *orders.Store) *Server {
@@ -52,6 +54,8 @@ func TestRoutesReturnExpectedStatus(t *testing.T) {
 		{"/product/нет-такого", http.StatusNotFound},
 		{"/order", http.StatusOK},
 		{"/privacy", http.StatusOK},
+		{"/consent", http.StatusOK},
+		{"/terms", http.StatusOK},
 		{"/api/products", http.StatusOK},
 		{"/api/products/sunhood", http.StatusOK},
 		{"/api/products/нет-такого", http.StatusNotFound},
@@ -362,6 +366,9 @@ func TestOrderSubmitAccepted(t *testing.T) {
 	if !strings.Contains(string(data), "sunhood") {
 		t.Errorf("в файле нет выбранного изделия: %s", data)
 	}
+	if !strings.Contains(string(data), `"consentVersion":"`+site.ConsentVersion+`"`) {
+		t.Errorf("в заявке не сохранена редакция согласия: %s", data)
+	}
 }
 
 func TestOrderSubmitShowsFieldErrors(t *testing.T) {
@@ -467,8 +474,11 @@ func TestOrderFormHasFileUploadAndConsent(t *testing.T) {
 	if !strings.Contains(body, `name="consent"`) {
 		t.Error("в форме нет чекбокса согласия")
 	}
-	if !strings.Contains(body, `href="/privacy"`) {
-		t.Error("чекбокс согласия не ссылается на политику конфиденциальности")
+	if !strings.Contains(body, `Даю <a href="/consent"`) {
+		t.Error("чекбокс не ссылается на отдельный текст согласия")
+	}
+	if strings.Contains(body, "Отправляя форму, вы соглашаетесь") {
+		t.Error("согласие подразумевается отправкой формы, а не отметкой")
 	}
 }
 
@@ -594,7 +604,7 @@ func TestClientIPTrustsOnlyKnownProxies(t *testing.T) {
 
 func TestNoTemplateActionsLeakIntoOutput(t *testing.T) {
 	s := newTestServer(t, orders.NewStore("", nil, nil))
-	for _, path := range []string{"/", "/product/cinesaddle", "/order", "/privacy", "/нет-страницы"} {
+	for _, path := range []string{"/", "/product/cinesaddle", "/order", "/privacy", "/consent", "/terms", "/нет-страницы"} {
 		body, _ := io.ReadAll(get(t, s, path).Body)
 		if strings.Contains(string(body), "{{") || strings.Contains(string(body), "<no value>") {
 			t.Errorf("%s: в разметке остались части шаблона", path)
@@ -762,6 +772,51 @@ func TestStaticHasNoDirectoryListing(t *testing.T) {
 	for _, p := range []string{"/static/", "/static/img/"} {
 		if rec := get(t, s, p); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, ожидалось 404", p, rec.Code)
+		}
+	}
+}
+
+// Заявка хранит только номер редакции, поэтому изменённый текст согласия под
+// прежним номером сделал бы запись недостоверной.
+func TestConsentVersionMatchesText(t *testing.T) {
+	const (
+		version = "2026-12-25"
+		sum     = "8ddcc0b614429f8929425439412f7fb8f016ad51fe947085d4e62d922e2fd86c"
+	)
+	text, err := os.ReadFile(filepath.Join("..", "..", "web", "templates", "consent.gohtml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(sha256Sum(text)); got != sum || site.ConsentVersion != version {
+		t.Errorf("текст согласия или его версия изменились: обновите site.ConsentVersion и site.LegalDate, затем version и sum здесь (sha256 %s)", got)
+	}
+}
+
+func sha256Sum(b []byte) []byte {
+	sum := sha256.Sum256(b)
+	return sum[:]
+}
+
+func TestLegalPagesShowOwner(t *testing.T) {
+	saved := siteView.Owner
+	defer func() { siteView.Owner = saved }()
+
+	pages := []string{"/privacy", "/consent", "/terms"}
+	siteView.Owner = site.OwnerInfo{Name: "ИП Тестов", RegNumber: "ОГРНИП 000", Address: "Москва, ул. Тестовая, 1"}
+	s := newTestServer(t, nil)
+	for _, path := range pages {
+		body := get(t, s, path).Body.String()
+		// Дважды: в тексте документа и в футере.
+		if strings.Count(body, "ИП Тестов") != 2 || strings.Contains(body, "уточняются") {
+			t.Errorf("%s: реквизиты владельца не выведены", path)
+		}
+	}
+
+	// Частично заполненные реквизиты не выдаём за полные.
+	siteView.Owner = site.OwnerInfo{Name: "ИП Тестов"}
+	for _, path := range pages {
+		if body := get(t, s, path).Body.String(); !strings.Contains(body, "уточняются") {
+			t.Errorf("%s: неполные реквизиты показаны как полные", path)
 		}
 	}
 }
