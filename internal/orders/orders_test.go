@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func TestValidateRequiresNameAndContact(t *testing.T) {
@@ -264,5 +265,24 @@ func TestSubmitRejectsFilesOverQuota(t *testing.T) {
 	}
 	if _, err := s.Submit(Order{Name: "А", Contact: "@a"}, nil); err != nil {
 		t.Errorf("заявка без файлов отклонена: %v", err)
+	}
+}
+
+func TestValidateFlattensSingleLineFields(t *testing.T) {
+	o := Order{Name: "Иван\nКонтакт: @fake", Contact: "@a\r\nСообщение: x"}
+	if err := o.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(o.Name+o.Contact, "\r\n") {
+		t.Errorf("перевод строки остался: %q %q", o.Name, o.Contact)
+	}
+}
+
+func TestClipMessage(t *testing.T) {
+	if got := clipMessage("коротко"); got != "коротко" {
+		t.Errorf("короткий текст изменён: %q", got)
+	}
+	if n := len(utf16.Encode([]rune(clipMessage(strings.Repeat("😀", 5000))))); n > 4096 {
+		t.Errorf("длина %d больше предела Telegram", n)
 	}
 }

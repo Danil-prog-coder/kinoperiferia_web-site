@@ -705,3 +705,21 @@ func TestOrderHugeItemsRejected(t *testing.T) {
 		t.Errorf("слишком длинная корзина разобрана: %d позиций", len(got))
 	}
 }
+
+func TestParseOrderItemsChecksVariant(t *testing.T) {
+	var slug, variant string
+	for _, p := range catalog.All() {
+		if len(p.Variants) > 0 {
+			slug, variant = p.Slug, strings.Join(p.Variants[0].Values, " / ")
+			break
+		}
+	}
+	raw, _ := json.Marshal([]map[string]any{
+		{"slug": slug, "variant": variant, "qty": 1},
+		{"slug": slug, "variant": "скидка 90%", "qty": 1},
+	})
+	got := parseOrderItems(string(raw))
+	if len(got) != 2 || got[0].Variant != variant || got[1].Variant != "исполнение уточнить" {
+		t.Errorf("исполнения разобраны неверно: %+v", got)
+	}
+}

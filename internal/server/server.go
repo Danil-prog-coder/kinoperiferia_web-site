@@ -491,11 +491,26 @@ func parseOrderItems(raw string) []orders.OrderItem {
 		out = append(out, orders.OrderItem{
 			Slug:    p.Slug,
 			Name:    p.Name,
-			Variant: it.Variant,
+			Variant: knownVariant(p, it.Variant),
 			Qty:     it.Qty,
 		})
 	}
 	return out
+}
+
+// knownVariant пропускает только исполнения из каталога. Формат строки тот
+// же, что собирает app.js: значения через « / ».
+func knownVariant(p catalog.Product, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	for _, v := range p.Variants {
+		if strings.Join(v.Values, " / ") == raw {
+			return raw
+		}
+	}
+	return "исполнение уточнить"
 }
 
 // ── JSON API ───────────────────────────────────────────────────────────

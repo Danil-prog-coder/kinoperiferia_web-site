@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -139,8 +140,10 @@ func (e *ValidationError) Error() string {
 
 // Validate проверяет заявку и нормализует пробелы в полях.
 func (o *Order) Validate() error {
-	o.Name = strings.TrimSpace(o.Name)
-	o.Contact = strings.TrimSpace(o.Contact)
+	// Имя и контакт — однострочные поля: перевод строки в них позволил бы
+	// дорисовать в уведомлении чужие строки вроде «Контакт: …».
+	o.Name = strings.Join(strings.Fields(o.Name), " ")
+	o.Contact = strings.Join(strings.Fields(o.Contact), " ")
 	o.Message = strings.TrimSpace(o.Message)
 	o.Product = strings.TrimSpace(o.Product)
 
@@ -420,7 +423,7 @@ func (t *TelegramNotifier) Notify(o Order, files []UploadedFile) error {
 
 	form := url.Values{}
 	form.Set("chat_id", t.ChatID)
-	form.Set("text", b.String())
+	form.Set("text", clipMessage(b.String()))
 	form.Set("disable_web_page_preview", "true")
 
 	client := t.client()
@@ -444,6 +447,20 @@ func (t *TelegramNotifier) Notify(o Order, files []UploadedFile) error {
 		}
 	}
 	return sendErr
+}
+
+// maxTelegramText — запас до предела Bot API в 4096 единиц UTF-16: более
+// длинное сообщение Telegram отклоняет целиком.
+const maxTelegramText = 4000
+
+func clipMessage(s string) string {
+	n := 0
+	for i, r := range s {
+		if n += max(utf16.RuneLen(r), 1); n > maxTelegramText {
+			return s[:i] + "\n… текст обрезан, полная заявка — в файле заявок"
+		}
+	}
+	return s
 }
 
 // hideURL убирает из сетевой ошибки адрес запроса: в адресе Bot API лежит
