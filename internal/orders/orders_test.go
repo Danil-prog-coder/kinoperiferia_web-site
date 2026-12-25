@@ -195,3 +195,21 @@ func TestTelegramNotifierReportsAPIError(t *testing.T) {
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
+
+func TestTelegramNotifierHidesTokenInErrors(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close() // адрес заведомо не отвечает
+
+	n := NewTelegramNotifier("123456:SECRET", "1")
+	n.APIBase = srv.URL
+	err := n.Notify(Order{ID: "KP-1", Name: "А", Contact: "@a"}, nil)
+	if err == nil {
+		t.Fatal("ожидалась сетевая ошибка")
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("токен бота попал в текст ошибки: %v", err)
+	}
+	if err := n.sendDocument(n.client(), n.apiBase(), UploadedFile{Name: "a.pdf"}); err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("sendDocument: %v", err)
+	}
+}

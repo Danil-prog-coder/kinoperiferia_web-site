@@ -5,6 +5,7 @@ package orders
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -350,7 +351,7 @@ func (t *TelegramNotifier) Notify(o Order, files []UploadedFile) error {
 	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", base, t.Token)
 	resp, err := client.Post(endpoint, "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
 	if err != nil {
-		return err
+		return hideURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -366,6 +367,16 @@ func (t *TelegramNotifier) Notify(o Order, files []UploadedFile) error {
 		}
 	}
 	return sendErr
+}
+
+// hideURL убирает из сетевой ошибки адрес запроса: в адресе Bot API лежит
+// токен бота, и вместе с ошибкой он попал бы в лог.
+func hideURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("telegram api: %w", ue.Err)
+	}
+	return err
 }
 
 func (t *TelegramNotifier) client() *http.Client {
@@ -403,7 +414,7 @@ func (t *TelegramNotifier) sendDocument(client *http.Client, base string, f Uplo
 	endpoint := fmt.Sprintf("%s/bot%s/sendDocument", base, t.Token)
 	resp, err := client.Post(endpoint, w.FormDataContentType(), &body)
 	if err != nil {
-		return err
+		return hideURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
