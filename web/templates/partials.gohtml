@@ -151,6 +151,9 @@
     <input type="checkbox" name="consent" required>
     <span>Согласен(на) на <a href="/privacy" target="_blank" style="color:var(--accent)">обработку персональных данных</a></span>
   </label>
+  {{- with index .Errors "consent" }}
+  <span class="field__error">{{ . }}</span>
+  {{- end }}
 
   <div class="honey" aria-hidden="true">
     <label for="company">Не заполняйте это поле</label>

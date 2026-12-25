@@ -323,6 +323,9 @@ func TestAPILabelsNegotiableVariant(t *testing.T) {
 
 func postOrder(t *testing.T, s *Server, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
+	if !form.Has("consent") {
+		form.Set("consent", "on")
+	}
 	req := httptest.NewRequest(http.MethodPost, "/order", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "203.0.113.7:12345"
@@ -721,5 +724,17 @@ func TestParseOrderItemsChecksVariant(t *testing.T) {
 	got := parseOrderItems(string(raw))
 	if len(got) != 2 || got[0].Variant != variant || got[1].Variant != "исполнение уточнить" {
 		t.Errorf("исполнения разобраны неверно: %+v", got)
+	}
+}
+
+func TestOrderRequiresConsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orders.jsonl")
+	s := newTestServer(t, orders.NewStore(path, nil, nil))
+	rec := postOrder(t, s, url.Values{"name": {"А"}, "contact": {"@a"}, "consent": {""}})
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Нужно согласие") {
+		t.Errorf("код %d, ожидался 422 с пояснением", rec.Code)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("заявка без согласия сохранена")
 	}
 }

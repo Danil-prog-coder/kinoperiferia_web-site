@@ -381,6 +381,15 @@ func (s *Server) handleOrderSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Форма отмечена novalidate, поэтому required у чекбокса браузер не
+	// проверяет — без согласия заявку не принимаем здесь.
+	if r.PostFormValue("consent") == "" {
+		page.Contact.Failed = true
+		page.Contact.Errors["consent"] = "Нужно согласие на обработку персональных данных"
+		s.render(w, r, "order", http.StatusUnprocessableEntity, page)
+		return
+	}
+
 	// Изделие принимаем только из каталога: это защищает от произвольного
 	// текста в поле, которое пользователь видит как выпадающий список.
 	if page.Contact.Form.Product != "" {
