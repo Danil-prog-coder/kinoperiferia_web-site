@@ -678,3 +678,17 @@ func TestFontsAreSelfHosted(t *testing.T) {
 		t.Error("в стилях нет @font-face для локального шрифта")
 	}
 }
+
+func TestOrderHugeItemsRejected(t *testing.T) {
+	s := newTestServer(t, orders.NewStore("", nil, nil))
+	rec := postOrder(t, s, url.Values{
+		"name": {"А"}, "contact": {"@a"},
+		"items": {"[" + strings.Repeat("{},", 200_000) + "{}]"},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("код %d, ожидался 400", rec.Code)
+	}
+	if got := parseOrderItems("[" + strings.Repeat("{},", 10_000) + "{}]"); got != nil {
+		t.Errorf("слишком длинная корзина разобрана: %d позиций", len(got))
+	}
+}

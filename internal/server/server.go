@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -39,6 +40,7 @@ type Server struct {
 	baseURL   string
 	log       *slog.Logger
 	limiter   *rateLimiter
+	uploads   chan struct{} // места для заявок с вложениями
 }
 
 // New собирает приложение: разбирает шаблоны, считает версии статики и
@@ -61,6 +63,7 @@ func New(templatesFS, staticFS fs.FS, opts Options) (*Server, error) {
 		baseURL: strings.TrimRight(opts.BaseURL, "/"),
 		log:     log,
 		limiter: newRateLimiter(10, time.Minute),
+		uploads: make(chan struct{}, maxUploadsInFlight),
 	}
 
 	if s.templates, err = parseTemplates(templatesFS, assets); err != nil {
@@ -274,6 +277,21 @@ func (s *Server) handleProduct(w http.ResponseWriter, r *http.Request) {
 // на текстовые поля и служебные части multipart-разметки.
 const maxOrderBody = orders.MaxFiles*orders.MaxFileSize + 1<<20
 
+const (
+	// maxPlainBody — потолок тела без вложений: самые длинные поля формы в
+	// percent-кодировке занимают десятки килобайт.
+	maxPlainBody = 256 << 10
+	// multipartMemory — сколько multipart держать в памяти; файлы крупнее
+	// уходят во временные файлы, которые net/http удаляет сам.
+	multipartMemory = 1 << 20
+	// maxItemsJSON — потолок JSON корзины. 30 позиций укладываются в ~8 КБ;
+	// без потолка массив из миллионов «{}» разворачивается в гигабайты.
+	maxItemsJSON = 16 << 10
+	// maxUploadsInFlight — сколько заявок с вложениями обрабатывается разом:
+	// каждая держит в памяти до 50 МБ.
+	maxUploadsInFlight = 2
+)
+
 func (s *Server) contactFormBase() contactForm {
 	return contactForm{
 		Site:   siteView,
@@ -314,8 +332,15 @@ func (s *Server) handleOrderSubmit(w http.ResponseWriter, r *http.Request) {
 	// Форма может прийти как обычная (без вложений) или как multipart с
 	// файлами — ParseMultipartForm сама разбирает оба случая; тело запроса
 	// ограничиваем заранее, чтобы не читать в память лишнее.
-	r.Body = http.MaxBytesReader(w, r.Body, maxOrderBody)
-	if err := r.ParseMultipartForm(orders.MaxFileSize); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+	// Разбираем явно по типу: ParseMultipartForm для обычной формы вернул бы
+	// ErrNotMultipart и скрыл ошибку «тело слишком большое».
+	limit, parse := int64(maxPlainBody), r.ParseForm
+	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "multipart/form-data" {
+		limit = maxOrderBody
+		parse = func() error { return r.ParseMultipartForm(multipartMemory) }
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if err := parse(); err != nil {
 		page.Contact.Failed = true
 		page.Contact.Errors["files"] = "Файлы не загрузились — попробуйте меньшего размера или без них."
 		s.render(w, r, "order", http.StatusBadRequest, page)
@@ -376,6 +401,17 @@ func (s *Server) handleOrderSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "order", http.StatusUnprocessableEntity, page)
 		return
 	}
+	if len(headers) > 0 {
+		select {
+		case s.uploads <- struct{}{}:
+			defer func() { <-s.uploads }()
+		case <-time.After(5 * time.Second):
+			page.Contact.Failed = true
+			page.Contact.Errors["files"] = "Сервер занят приёмом файлов. Повторите через минуту или отправьте заявку без вложений."
+			s.render(w, r, "order", http.StatusServiceUnavailable, page)
+			return
+		}
+	}
 	files, err := orders.ReadFiles(headers)
 	if err != nil {
 		s.log.Error("не удалось прочитать вложения заявки", "err", err)
@@ -421,7 +457,7 @@ func (s *Server) handleOrderSubmit(w http.ResponseWriter, r *http.Request) {
 // баг на клиенте, либо попытка подделать запрос.
 func parseOrderItems(raw string) []orders.OrderItem {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if raw == "" || len(raw) > maxItemsJSON {
 		return nil
 	}
 	var in []struct {

@@ -94,8 +94,9 @@ func run(log *slog.Logger) error {
 		Handler:           logRequests(log, gzipMiddleware(log, app)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       90 * time.Second,
+		// Приём вложений (до 30 с) плюс отправка в Telegram (до 60 с).
+		WriteTimeout: 90 * time.Second,
+		IdleTimeout:  90 * time.Second,
 	}
 
 	var bkDone sync.WaitGroup
