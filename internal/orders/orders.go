@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -82,10 +83,45 @@ func sanitizeFileName(name string) string {
 	if name == "" || name == "." || name == ".." {
 		name = "file"
 	}
-	if len(name) > 100 {
-		name = name[len(name)-100:]
+	if r := []rune(name); len(r) > 80 {
+		name = string(r[len(r)-80:]) // режем по символам, чтобы не порвать кириллицу
 	}
 	return name
+}
+
+// allowedExt — расширения, которые принимает форма.
+var allowedExt = map[string]bool{
+	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
+	".bmp": true, ".heic": true, ".heif": true, ".avif": true, ".pdf": true,
+}
+
+// allowedContent узнаёт изображение или PDF по первым байтам файла.
+func allowedContent(data []byte) bool {
+	switch http.DetectContentType(data) {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "application/pdf":
+		return true
+	}
+	// HEIC/AVIF (фото с iPhone) стандартная библиотека не определяет.
+	if len(data) >= 12 && string(data[4:8]) == "ftyp" {
+		switch string(data[8:12]) {
+		case "heic", "heix", "hevc", "heim", "heis", "mif1", "msf1", "avif", "avis":
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateContent пропускает только изображения и PDF: атрибут accept в
+// форме — подсказка браузеру, сервер он не защищает.
+func ValidateContent(files []UploadedFile) error {
+	for _, f := range files {
+		if !allowedExt[strings.ToLower(filepath.Ext(f.Name))] || !allowedContent(f.Data) {
+			return &ValidationError{Fields: map[string]string{
+				"files": fmt.Sprintf("«%s» — принимаем только изображения и PDF", f.Name),
+			}}
+		}
+	}
+	return nil
 }
 
 // ValidationError описывает, какие поля формы заполнены неверно.
@@ -201,7 +237,9 @@ type Store struct {
 	notifier Notifier
 	log      *slog.Logger
 	seq      int
-	now      func() time.Time
+	// MaxUploadsBytes — потолок каталога вложений; 0 — без ограничения.
+	MaxUploadsBytes int64
+	now             func() time.Time
 }
 
 // NewStore создаёт хранилище заявок. path — файл в формате JSON Lines;
@@ -229,6 +267,22 @@ func (s *Store) Submit(o Order, files []UploadedFile) (Order, error) {
 	path := s.path
 	s.mu.Unlock()
 
+	if path != "" && len(files) > 0 && s.MaxUploadsBytes > 0 {
+		used, err := dirSize(filepath.Join(filepath.Dir(path), "uploads"))
+		if err != nil {
+			return o, fmt.Errorf("размер вложений: %w", err)
+		}
+		for _, f := range files {
+			used += int64(len(f.Data))
+		}
+		if used > s.MaxUploadsBytes {
+			s.log.Error("каталог вложений заполнен: заявки с файлами отклоняются", "лимит", s.MaxUploadsBytes)
+			return o, &ValidationError{Fields: map[string]string{
+				"files": "Сейчас не можем принять файлы. Отправьте заявку без них, а файлы — в Telegram.",
+			}}
+		}
+	}
+
 	if path != "" && len(files) > 0 {
 		saved, err := saveFiles(path, o.ID, files)
 		if err != nil {
@@ -250,17 +304,40 @@ func (s *Store) Submit(o Order, files []UploadedFile) (Order, error) {
 	return o, nil
 }
 
+// dirSize — суммарный размер файлов каталога; нет каталога — 0.
+func dirSize(root string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.Type().IsRegular() {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			total += info.Size()
+		}
+		return nil
+	})
+	return total, err
+}
+
 // saveFiles пишет вложения на диск рядом с файлом заявок, в подкаталог
 // uploads/<ID>, и возвращает их пути относительно каталога хранилища.
 func saveFiles(ordersPath, orderID string, files []UploadedFile) ([]string, error) {
 	dir := filepath.Join(filepath.Dir(ordersPath), "uploads", orderID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	saved := make([]string, 0, len(files))
-	for _, f := range files {
-		name := sanitizeFileName(f.Name)
-		if err := os.WriteFile(filepath.Join(dir, name), f.Data, 0o644); err != nil {
+	for i, f := range files {
+		// Номер в начале имени: два файла «image.jpg» не затрут друг друга.
+		name := fmt.Sprintf("%02d_%s", i+1, sanitizeFileName(f.Name))
+		if err := os.WriteFile(filepath.Join(dir, name), f.Data, 0o600); err != nil {
 			return saved, err
 		}
 		saved = append(saved, filepath.ToSlash(filepath.Join("uploads", orderID, name)))
@@ -270,7 +347,7 @@ func saveFiles(ordersPath, orderID string, files []UploadedFile) ([]string, erro
 
 func (s *Store) append(path string, o Order) error {
 	if dir := filepath.Dir(path); dir != "." && dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
 	}
@@ -280,7 +357,7 @@ func (s *Store) append(path string, o Order) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}

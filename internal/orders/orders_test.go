@@ -213,3 +213,56 @@ func TestTelegramNotifierHidesTokenInErrors(t *testing.T) {
 		t.Errorf("sendDocument: %v", err)
 	}
 }
+
+func TestValidateContentAllowsOnlyImagesAndPDF(t *testing.T) {
+	png := []byte("\x89PNG\x0D\x0A\x1A\x0A....")
+	heic := []byte("\x00\x00\x00\x18ftypheic....")
+	cases := []struct {
+		name string
+		data []byte
+		ok   bool
+	}{
+		{"a.png", png, true}, {"IMG_1.HEIC", heic, true}, {"a.pdf", []byte("%PDF-1.7"), true},
+		{"a.exe", []byte("MZ"), false}, {"a.png", []byte("MZ"), false}, {"a.html", png, false},
+		{"a.svg", []byte("<svg onload=alert(1)>"), false}, {"a.png", nil, false},
+	}
+	for _, c := range cases {
+		if err := ValidateContent([]UploadedFile{{Name: c.name, Data: c.data}}); (err == nil) != c.ok {
+			t.Errorf("%s: err=%v, ожидалось ok=%v", c.name, err, c.ok)
+		}
+	}
+}
+
+func TestSubmitKeepsFilesWithSameName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d", "orders.jsonl")
+	o, err := NewStore(path, nil, discardLogger()).Submit(Order{Name: "А", Contact: "@a"},
+		[]UploadedFile{{Name: "image.jpg", Data: []byte("1")}, {Name: "image.jpg", Data: []byte("2")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"1", "2"} {
+		p := filepath.Join(filepath.Dir(path), filepath.FromSlash(o.Files[i]))
+		if got, _ := os.ReadFile(p); string(got) != want {
+			t.Errorf("%s = %q, ожидалось %q", o.Files[i], got, want)
+		}
+		if st, err := os.Stat(p); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("права вложения: %v %v", st, err)
+		}
+	}
+}
+
+func TestSubmitRejectsFilesOverQuota(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orders.jsonl")
+	s := NewStore(path, nil, discardLogger())
+	s.MaxUploadsBytes = 5
+	files := []UploadedFile{{Name: "a.jpg", Data: []byte("1234")}}
+	if _, err := s.Submit(Order{Name: "А", Contact: "@a"}, files); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Submit(Order{Name: "А", Contact: "@a"}, files); err == nil {
+		t.Error("вложения сверх квоты приняты")
+	}
+	if _, err := s.Submit(Order{Name: "А", Contact: "@a"}, nil); err != nil {
+		t.Errorf("заявка без файлов отклонена: %v", err)
+	}
+}

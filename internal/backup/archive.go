@@ -151,7 +151,7 @@ func writeEntry(tw *tar.Writer, name string, mod time.Time, r io.Reader, size in
 // и каталог вложений — битый архив текущие данные не трогает.
 func unpack(r io.Reader, ordersPath string) error {
 	dataDir := filepath.Dir(ordersPath)
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.MkdirTemp(dataDir, ".restore-*")
@@ -181,10 +181,10 @@ func unpack(r io.Reader, ordersPath string) error {
 			continue // в архиве ничего, кроме заявок и вложений, быть не должно
 		}
 		dst := filepath.Join(tmp, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return err
 		}
-		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
 		}

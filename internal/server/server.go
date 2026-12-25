@@ -426,6 +426,15 @@ func (s *Server) handleOrderSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := orders.ValidateContent(files); err != nil {
+		var verr *orders.ValidationError
+		errors.As(err, &verr)
+		page.Contact.Errors = verr.Fields
+		page.Contact.Failed = true
+		s.render(w, r, "order", http.StatusUnprocessableEntity, page)
+		return
+	}
+
 	order, err := s.orders.Submit(orders.Order{
 		Name:    page.Contact.Form.Name,
 		Contact: page.Contact.Form.Contact,

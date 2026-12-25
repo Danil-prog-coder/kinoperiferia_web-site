@@ -78,6 +78,11 @@ func run(log *slog.Logger) error {
 	}
 
 	store := orders.NewStore(ordersPath, n, log)
+	maxUploadsMB, err := strconv.ParseInt(env("UPLOADS_MAX_MB", "2048"), 10, 64)
+	if err != nil || maxUploadsMB < 0 {
+		return errors.New("UPLOADS_MAX_MB: нужно целое число мегабайт, 0 — без ограничения")
+	}
+	store.MaxUploadsBytes = maxUploadsMB << 20
 
 	trusted, err := server.ParseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
