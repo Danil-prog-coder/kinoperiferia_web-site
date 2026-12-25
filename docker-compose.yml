@@ -13,9 +13,14 @@ services:
     # время на финальный бэкап, прежде чем Docker убьёт процесс
     stop_grace_period: 2m
     ports:
-      - "8080:8080"
+      # Только локально: наружу сайт отдаёт обратный прокси с HTTPS.
+      - "127.0.0.1:8080:8080"
     environment:
       BASE_URL: ${BASE_URL:-}
+      # Адрес, с которого контейнер видит прокси (шлюз сети Docker).
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12}
+      UPLOADS_MAX_MB: ${UPLOADS_MAX_MB:-2048}
+      GOMEMLIMIT: 400MiB
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       S3_ENDPOINT: ${S3_ENDPOINT:-https://s3.storage.selcloud.ru}
@@ -29,6 +34,16 @@ services:
       BACKUP_RESTORE_ON_START: ${BACKUP_RESTORE_ON_START:-always}
     volumes:
       - data:/data
+    mem_limit: 512m
+    pids_limit: 200
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
 
 volumes:
   data:

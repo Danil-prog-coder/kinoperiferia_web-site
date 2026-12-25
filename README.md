@@ -23,6 +23,8 @@ go build -o kinoperiferia .    # сборка одного бинарника
 | `PORT` | `8080` | порт HTTP-сервера |
 | `BASE_URL` | пусто | публичный адрес сайта для canonical, Open Graph и `sitemap.xml` |
 | `ORDERS_FILE` | `data/orders.jsonl` | файл заявок в формате JSON Lines; пустое значение отключает запись |
+| `TRUSTED_PROXIES` | пусто | IP и подсети прокси через запятую, которым можно верить в `X-Forwarded-For`; в compose — `172.16.0.0/12` |
+| `UPLOADS_MAX_MB` | `2048` | потолок каталога вложений, `0` — без ограничения |
 | `TELEGRAM_BOT_TOKEN` | пусто | токен бота для уведомлений о заявках |
 | `TELEGRAM_CHAT_ID` | пусто | чат, куда бот шлёт заявки |
 | `S3_ENDPOINT` | `https://s3.storage.selcloud.ru` | адрес S3 (у бакета Selectel свой регион) |
@@ -60,6 +62,22 @@ go build -o kinoperiferia .    # сборка одного бинарника
 
 S3-клиент (подпись AWS Signature V4) написан на стандартной библиотеке —
 внешних зависимостей по-прежнему нет.
+
+### Удаление заявки по запросу клиента
+
+Просто стереть строку при остановленном сайте нельзя: при старте заявка
+вернётся из бэкапа, потому что в облаке заявок больше, чем локально.
+
+1. Остановить сайт: `docker compose stop web`.
+2. Удалить строку заявки из `orders.jsonl` и каталог `uploads/<ID>` в томе `data`.
+3. Запустить один раз без восстановления:
+   `BACKUP_RESTORE_ON_START=off docker compose up -d web` — сайт сразу перезапишет бэкап.
+4. Дождаться в логе «бэкап загружен» и вернуть обычный режим: `docker compose up -d web`.
+5. Удалить сообщение и файлы из Telegram-чата.
+
+Если удалена последняя заявка, сайт бэкап не перезапишет (защита от обнуления) —
+объект `BACKUP_S3_KEY` нужно удалить в S3 вручную. Если в бакете включены версии,
+удалить и старые версии объекта.
 
 ## Маршруты
 
@@ -121,14 +139,14 @@ web/static              стили, скрипт, favicon
 
 ```bash
 cp .env.example .env           # заполнить S3 и Telegram
-docker compose up -d --build   # сайт на :8080, данные в томе data
+docker compose up -d --build   # сайт на 127.0.0.1:8080, данные в томе data
 ```
 
 Или без compose:
 
 ```bash
 docker build -t kinoperiferia .
-docker run -p 8080:8080 -v kinoperiferia-data:/data --stop-timeout 120 \
+docker run -p 127.0.0.1:8080:8080 -e TRUSTED_PROXIES=172.16.0.0/12 -v kinoperiferia-data:/data --stop-timeout 120 \
   -e BASE_URL=https://example.ru kinoperiferia
 ```
 

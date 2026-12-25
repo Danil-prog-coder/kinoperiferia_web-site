@@ -70,7 +70,11 @@ func run(log *slog.Logger) error {
 
 	// Бэкап данных в S3: восстановление — до того, как сайт начнёт принимать
 	// заявки, иначе он работал бы со старыми данными.
-	ordersPath := env("ORDERS_FILE", "data/orders.jsonl")
+	// Явно пустое значение отключает запись на диск, поэтому не env().
+	ordersPath, ok := os.LookupEnv("ORDERS_FILE")
+	if !ok {
+		ordersPath = "data/orders.jsonl"
+	}
 	bk := backup.New(backup.ConfigFromEnv(os.Getenv), ordersPath, log)
 	if err := bk.Start(ctx); err != nil {
 		log.Info("остановка во время восстановления из S3 — выходим без бэкапа")
