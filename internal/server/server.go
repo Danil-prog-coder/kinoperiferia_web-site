@@ -79,8 +79,21 @@ func New(templatesFS, staticFS fs.FS, opts Options) (*Server, error) {
 	return s, nil
 }
 
+// contentSecurityPolicy разрешает только свои ресурсы. Хеши — встроенный скрипт
+// и правила предзагрузки из base.gohtml: при их правке новые значения подскажет
+// TestCSPAllowsInlineScripts.
+const contentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self' 'sha256-jEKeIZhl4a389+P5khwn9QmdZoDUXNSlnXFcMMiAgKE=' 'sha256-nF5G1XSJHnaHBNZ+myc6VQ+KSx5at226bex3942SrL4='; " +
+	"style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
 // ServeHTTP реализует http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", contentSecurityPolicy)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -650,7 +663,6 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, sta
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if status == http.StatusOK && name != "order" {
 		w.Header().Set("Cache-Control", "public, max-age=300")
 	} else {

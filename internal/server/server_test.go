@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -736,5 +739,29 @@ func TestOrderRequiresConsent(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Error("заявка без согласия сохранена")
+	}
+}
+
+func TestCSPAllowsInlineScripts(t *testing.T) {
+	rec := get(t, newTestServer(t, nil), "/")
+	found := regexp.MustCompile(`(?s)<script(?: type="speculationrules")?>(.*?)</script>`).FindAllStringSubmatch(rec.Body.String(), -1)
+	if len(found) != 2 {
+		t.Fatalf("встроенных скриптов %d, ожидалось 2", len(found))
+	}
+	for _, m := range found {
+		sum := sha256.Sum256([]byte(m[1]))
+		want := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+		if !strings.Contains(rec.Header().Get("Content-Security-Policy"), want) {
+			t.Errorf("в CSP нет хеша %s для скрипта %.60q", want, m[1])
+		}
+	}
+}
+
+func TestStaticHasNoDirectoryListing(t *testing.T) {
+	s := newTestServer(t, nil)
+	for _, p := range []string{"/static/", "/static/img/"} {
+		if rec := get(t, s, p); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, ожидалось 404", p, rec.Code)
+		}
 	}
 }

@@ -123,7 +123,7 @@
             '<div class="cart-item__row">' +
               '<div class="qty" data-qty>' +
                 '<button type="button" data-qty-dec aria-label="Меньше">−</button>' +
-                '<span class="qty__value">' + item.qty + '</span>' +
+                '<span class="qty__value">' + esc(item.qty) + '</span>' +
                 '<button type="button" data-qty-inc aria-label="Больше">+</button>' +
               '</div>' +
               '<span class="cart-item__price mono">' + esc(lineLabel) + '</span>' +

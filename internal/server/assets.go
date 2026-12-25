@@ -50,6 +50,11 @@ func (a assetVersions) URL(p string) string {
 func staticHandler(fsys fs.FS) http.Handler {
 	files := http.FileServer(http.FS(fsys))
 	return http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Без этого FileServer отдаёт список файлов каталога.
+		if r.URL.Path == "" || strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
 		switch {
 		case r.URL.Query().Get("v") != "", strings.HasPrefix(r.URL.Path, "fonts/"):
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
