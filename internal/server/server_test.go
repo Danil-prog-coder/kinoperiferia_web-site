@@ -560,16 +560,29 @@ func TestPlural(t *testing.T) {
 	}
 }
 
-func TestClientIPPrefersForwardedFor(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "10.0.0.1:5555"
-	if got := clientIP(req); got != "10.0.0.1" {
-		t.Errorf("clientIP = %q, ожидалось 10.0.0.1", got)
+func TestClientIPTrustsOnlyKnownProxies(t *testing.T) {
+	trusted, err := ParseTrustedProxies("10.0.0.0/8, 127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	req.Header.Set("X-Forwarded-For", "203.0.113.5, 70.41.3.18")
-	if got := clientIP(req); got != "203.0.113.5" {
-		t.Errorf("clientIP = %q, ожидалось 203.0.113.5", got)
+	cases := []struct{ remote, xff, want string }{
+		{"203.0.113.9:1", "1.2.3.4", "203.0.113.9"},            // прямой клиент: заголовок игнорируется
+		{"10.0.0.1:1", "", "10.0.0.1"},                         // прокси без заголовка
+		{"10.0.0.1:1", "203.0.113.5", "203.0.113.5"},           // обычный случай
+		{"10.0.0.1:1", "6.6.6.6, 203.0.113.5", "203.0.113.5"},  // подделка слева
+		{"10.0.0.1:1", "203.0.113.5, 10.0.0.2", "203.0.113.5"}, // цепочка прокси
+		{"10.0.0.1:1", "мусор", "10.0.0.1"},
+		{"[2001:db8:1:2:3::4]:1", "", "2001:db8:1:2::/64"},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = c.remote
+		if c.xff != "" {
+			req.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if got := clientIP(req, trusted); got != c.want {
+			t.Errorf("clientIP(%s, XFF %q) = %q, ожидалось %q", c.remote, c.xff, got, c.want)
+		}
 	}
 }
 

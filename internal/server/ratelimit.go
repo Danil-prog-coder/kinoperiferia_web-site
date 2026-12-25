@@ -1,8 +1,10 @@
 package server
 
 import (
+	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -77,17 +79,67 @@ func prune(times []time.Time, cutoff time.Time) []time.Time {
 	return kept
 }
 
-// clientIP определяет адрес клиента. X-Forwarded-For учитывается, потому что
-// сайт рассчитан на работу за обратным прокси; при прямом доступе заголовка нет.
-func clientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		if first, _, ok := strings.Cut(fwd, ","); ok {
-			return strings.TrimSpace(first)
+// ParseTrustedProxies разбирает список адресов и подсетей доверенных прокси
+// через запятую: "127.0.0.1, 172.16.0.0/12".
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
 		}
-		return strings.TrimSpace(fwd)
+		if p, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("доверенный прокси %q: нужен IP или подсеть", item)
+		}
+		out = append(out, netip.PrefixFrom(a, a.BitLen()))
 	}
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+	return out, nil
+}
+
+func isTrusted(a netip.Addr, trusted []netip.Prefix) bool {
+	for _, p := range trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP определяет адрес клиента. X-Forwarded-For читается, только если
+// соединение пришло от доверенного прокси, и справа налево: каждый прокси
+// дописывает адрес в конец, а начало списка клиент может прислать любым.
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
 		return host
 	}
-	return r.RemoteAddr
+	addr = addr.Unmap()
+	if isTrusted(addr, trusted) {
+		hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		for i := len(hops) - 1; i >= 0; i-- {
+			hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+			if err != nil {
+				break
+			}
+			addr = hop.Unmap()
+			if !isTrusted(addr, trusted) {
+				break
+			}
+		}
+	}
+	// Одному абоненту IPv6 обычно выдают целую /64 — считаем её одним клиентом.
+	if addr.Is6() {
+		if p, err := addr.WithZone("").Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return addr.String()
 }

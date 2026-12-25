@@ -79,10 +79,20 @@ func run(log *slog.Logger) error {
 
 	store := orders.NewStore(ordersPath, n, log)
 
+	trusted, err := server.ParseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		return err
+	}
+	if len(trusted) == 0 {
+		log.Warn("TRUSTED_PROXIES не задан: за прокси все посетители делят один лимит заявок")
+	}
+
 	app, err := server.New(templates, static, server.Options{
 		BaseURL: env("BASE_URL", ""),
 		Orders:  store,
 		Logger:  log,
+
+		TrustedProxies: trusted,
 	})
 	if err != nil {
 		return err

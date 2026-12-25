@@ -13,6 +13,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ type Options struct {
 	// Orders принимает заявки с формы. Может быть nil — тогда форма недоступна.
 	Orders *orders.Store
 	Logger *slog.Logger
+	// TrustedProxies — прокси, которым можно верить в X-Forwarded-For.
+	TrustedProxies []netip.Prefix
 }
 
 // Server — HTTP-приложение.
@@ -40,6 +43,7 @@ type Server struct {
 	baseURL   string
 	log       *slog.Logger
 	limiter   *rateLimiter
+	trusted   []netip.Prefix
 	uploads   chan struct{} // места для заявок с вложениями
 }
 
@@ -63,6 +67,7 @@ func New(templatesFS, staticFS fs.FS, opts Options) (*Server, error) {
 		baseURL: strings.TrimRight(opts.BaseURL, "/"),
 		log:     log,
 		limiter: newRateLimiter(10, time.Minute),
+		trusted: opts.TrustedProxies,
 		uploads: make(chan struct{}, maxUploadsInFlight),
 	}
 
@@ -369,7 +374,7 @@ func (s *Server) handleOrderSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.limiter.allow(clientIP(r)) {
+	if !s.limiter.allow(clientIP(r, s.trusted)) {
 		page.Contact.Failed = true
 		page.Contact.Errors["message"] = "Слишком много заявок подряд. Попробуйте через минуту или напишите в Telegram."
 		s.render(w, r, "order", http.StatusTooManyRequests, page)
